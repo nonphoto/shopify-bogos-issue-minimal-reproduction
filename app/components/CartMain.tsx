@@ -1,4 +1,5 @@
 import {useOptimisticCart} from '@shopify/hydrogen';
+import {useEffect} from 'react';
 import {Link} from 'react-router';
 import type {CartApiQueryFragment} from 'storefrontapi.generated';
 import {useAside} from '~/components/Aside';
@@ -27,6 +28,21 @@ export function CartMain({layout, cart: originalCart}: CartMainProps) {
     Boolean(cart?.discountCodes?.filter((code) => code.applicable)?.length);
   const className = `cart-main ${withDiscount ? 'with-discount' : ''}`;
   const cartHasItems = cart?.totalQuantity ? cart.totalQuantity > 0 : false;
+
+  useEffect(() => {
+    if (typeof document !== 'undefined')
+      document.dispatchEvent(
+        new CustomEvent('bogos:gifts', {detail: {cart: {id: cart?.id}}}),
+      );
+
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.BOGOS_CORE !== 'undefined'
+    )
+      window.BOGOS_CORE?.helper?.updateCore({
+        cart: cart as any,
+      });
+  }, [cart]);
 
   return (
     <div className={className}>

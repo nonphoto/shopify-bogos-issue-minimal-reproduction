@@ -1,20 +1,21 @@
 import {Analytics, getShopAnalytics, useNonce} from '@shopify/hydrogen';
 import {
-  Outlet,
-  useRouteError,
+  data,
   isRouteErrorResponse,
-  type ShouldRevalidateFunction,
   Links,
   Meta,
+  Outlet,
   Scripts,
   ScrollRestoration,
+  useRouteError,
   useRouteLoaderData,
+  type ShouldRevalidateFunction,
 } from 'react-router';
-import type {Route} from './+types/root';
 import favicon from '~/assets/favicon.svg';
 import {FOOTER_QUERY, HEADER_QUERY} from '~/lib/fragments';
-import resetStyles from '~/styles/reset.css?url';
 import appStyles from '~/styles/app.css?url';
+import resetStyles from '~/styles/reset.css?url';
+import type {Route} from './+types/root';
 import {PageLayout} from './components/PageLayout';
 
 export type RootLoader = typeof loader;
@@ -72,25 +73,44 @@ export async function loader(args: Route.LoaderArgs) {
   // Await the critical data required to render initial state of the page
   const criticalData = await loadCriticalData(args);
 
-  const {storefront, env} = args.context;
+  const {storefront, env, cart} = args.context;
 
-  return {
-    ...deferredData,
-    ...criticalData,
-    publicStoreDomain: env.PUBLIC_STORE_DOMAIN,
-    shop: getShopAnalytics({
-      storefront,
-      publicStorefrontId: env.PUBLIC_STOREFRONT_ID,
-    }),
-    consent: {
-      checkoutDomain: env.PUBLIC_CHECKOUT_DOMAIN,
-      storefrontAccessToken: env.PUBLIC_STOREFRONT_API_TOKEN,
-      withPrivacyBanner: false,
-      // localize the privacy banner
-      country: args.context.storefront.i18n.country,
-      language: args.context.storefront.i18n.language,
+  // defer the cart query by not awaiting it
+  const headers = new Headers();
+  let cartPromise = cart.get();
+  const cartInfo = await cartPromise;
+  if (!cartInfo) {
+    const newCart = (await cart.addLines([])) as any;
+    console.log('New cart created with id:', newCart?.cart?.id);
+    const headersCart = cart.setCartId(newCart?.cart?.id);
+    for (const [key, value] of headersCart.entries()) {
+      headers.set(key, value);
+    }
+    cartPromise = cart.get();
+  }
+
+  return data(
+    {
+      ...deferredData,
+      ...criticalData,
+      env,
+      cart: cartPromise,
+      publicStoreDomain: env.PUBLIC_STORE_DOMAIN,
+      shop: getShopAnalytics({
+        storefront,
+        publicStorefrontId: env.PUBLIC_STOREFRONT_ID,
+      }),
+      consent: {
+        checkoutDomain: env.PUBLIC_CHECKOUT_DOMAIN,
+        storefrontAccessToken: env.PUBLIC_STOREFRONT_API_TOKEN,
+        withPrivacyBanner: false,
+        // localize the privacy banner
+        country: args.context.storefront.i18n.country,
+        language: args.context.storefront.i18n.language,
+      },
     },
-  };
+    {headers},
+  );
 }
 
 /**
@@ -119,7 +139,7 @@ async function loadCriticalData({context}: Route.LoaderArgs) {
  * Make sure to not throw any errors here, as it will cause the page to 500.
  */
 function loadDeferredData({context}: Route.LoaderArgs) {
-  const {storefront, customerAccount, cart} = context;
+  const {storefront, customerAccount} = context;
 
   // defer the footer query (below the fold)
   const footer = storefront
@@ -134,8 +154,8 @@ function loadDeferredData({context}: Route.LoaderArgs) {
       console.error(error);
       return null;
     });
+
   return {
-    cart: cart.get(),
     isLoggedIn: customerAccount.isLoggedIn(),
     footer,
   };
@@ -170,12 +190,30 @@ export default function App() {
     return <Outlet />;
   }
 
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.BOGOS_CORE !== 'undefined'
+  ) {
+    window.BOGOS_CORE?.helper?.updateCore({
+      ...data?.consent,
+      enable_check_variants_has_gift: true,
+    });
+  }
+
   return (
     <Analytics.Provider
       cart={data.cart}
       shop={data.shop}
       consent={data.consent}
     >
+      <script
+        id="bogos-core"
+        src="https://cdn.bogos.io/bogos-app-ext/20251120-1763612464/core.min.js"
+        defer
+        data-storefront-api-token={data.env.PUBLIC_STOREFRONT_API_TOKEN}
+        data-myshopify-domain={data.env.PUBLIC_STORE_DOMAIN}
+        data-bogos-key={data.env.BOGOS_API_KEY}
+      />
       <PageLayout {...data}>
         <Outlet />
       </PageLayout>
